@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Карта станций</title>
+<link rel="stylesheet" href="lib/leaflet.css">
+<script src="lib/leaflet.js"></script>
+<script src="https://telegram.org/js/telegram-web-app.js" async></script>
+<style>
+  :root { --glass: rgba(255,255,255,.58); --glass-strong: rgba(255,255,255,.74); --edge: rgba(255,255,255,.75);
+          --ink: #14182b; --muted: #5d6478; --accent1: #4f6cf7; --accent2: #8a5cf6; --blur: blur(18px) saturate(170%); }
+  html, body { margin: 0; height: 100%; font: 15px/1.35 -apple-system, "SF Pro Text", "Segoe UI", Roboto, Arial, sans-serif;
+               color: var(--ink); -webkit-font-smoothing: antialiased; }
+  #map { position: absolute; inset: 0; background: radial-gradient(circle at 20% 10%, #dcefff 0%, #b9d9ee 45%, #a3c7e3 100%); }
+  .glass { background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+           border: 1px solid var(--edge); box-shadow: 0 10px 30px rgba(31,38,80,.18), inset 0 1px 0 rgba(255,255,255,.6); }
+  #panel { position: absolute; z-index: 1000; top: 10px; left: 10px; right: 10px; max-width: 540px; margin: 0 auto;
+           border-radius: 22px; overflow: hidden; transition: transform .25s ease, opacity .25s ease; }
+  #panel.hide { transform: translateY(-120%); opacity: 0; pointer-events: none; }
+  #bar { display: flex; gap: 8px; padding: 10px; align-items: center; }
+  .field { flex: 1; position: relative; min-width: 0; }
+  .field svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); opacity: .55; }
+  #q { width: 100%; box-sizing: border-box; font-size: 16px; padding: 11px 12px 11px 38px; border-radius: 14px; outline: none;
+       border: 1px solid rgba(255,255,255,.9); background: rgba(255,255,255,.7); color: var(--ink); transition: box-shadow .2s; }
+  #q:focus { box-shadow: 0 0 0 3px rgba(79,108,247,.25); }
+  button { font: inherit; border: 0; cursor: pointer; }
+  #go { border-radius: 14px; padding: 11px 16px; color: #fff; font-weight: 600; white-space: nowrap;
+        background: linear-gradient(135deg, var(--accent1), var(--accent2)); box-shadow: 0 6px 16px rgba(79,108,247,.35);
+        transition: transform .15s, opacity .2s; }
+  #go:active { transform: scale(.96); }
+  #go:disabled { opacity: .45; box-shadow: none; }
+  #chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 10px; }
+  #chips:empty { display: none; }
+  .chip { background: rgba(255,255,255,.75); border: 1px solid rgba(255,255,255,.95); border-radius: 999px;
+          padding: 5px 6px 5px 11px; font-size: 13.5px; display: flex; align-items: center; gap: 4px;
+          box-shadow: 0 2px 8px rgba(31,38,80,.08); }
+  .chip b { cursor: pointer; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+            background: rgba(20,24,43,.08); color: var(--muted); font-weight: 500; font-size: 14px; }
+  #list { max-height: 52vh; overflow-y: auto; border-top: 1px solid rgba(255,255,255,.7); padding: 4px 6px 6px; }
+  #list:empty { display: none; }
+  .it { display: flex; gap: 12px; align-items: center; padding: 10px 10px; border-radius: 14px; cursor: pointer;
+        transition: background .15s; }
+  .it:hover { background: rgba(255,255,255,.55); }
+  .it.on { background: rgba(79,108,247,.12); }
+  .ck { width: 22px; height: 22px; flex: none; border-radius: 7px; border: 1.5px solid rgba(20,24,43,.25);
+        background: rgba(255,255,255,.7); display: grid; place-items: center; transition: all .15s; }
+  .it.on .ck { border-color: transparent; background: linear-gradient(135deg, var(--accent1), var(--accent2)); }
+  .it.on .ck:after { content: ""; width: 6px; height: 11px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px,-1px); }
+  .it .nm { font-weight: 600; }
+  .it .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .hint { padding: 12px; color: var(--muted); font-size: 14px; }
+  .fab { position: absolute; z-index: 1000; border-radius: 16px; padding: 11px 15px; font-weight: 600; color: var(--ink);
+         display: flex; align-items: center; gap: 7px; }
+  #edit { display: none; top: 10px; left: 10px; }
+  #legbtn { left: 10px; bottom: 26px; z-index: 999; }
+  #legend { display: none; position: absolute; z-index: 999; left: 10px; bottom: 78px; border-radius: 18px;
+            padding: 12px 14px; font-size: 13px; max-height: 58vh; overflow-y: auto; min-width: 190px; }
+  #legend.on { display: block; animation: pop .2s ease; }
+  #legend b { display: block; margin-bottom: 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  #legend div { padding: 3px 0; }
+  #legend i { display: inline-block; width: 22px; height: 5px; border-radius: 3px; margin-right: 9px; vertical-align: middle; }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+  .leaflet-control-zoom { border: 0 !important; border-radius: 16px !important; overflow: hidden; margin: 0 10px 26px 0 !important;
+       background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+       box-shadow: 0 10px 30px rgba(31,38,80,.18) !important; }
+  .leaflet-control-zoom a { background: transparent !important; color: var(--ink) !important; width: 40px !important;
+       height: 40px !important; line-height: 40px !important; border-color: rgba(255,255,255,.6) !important; }
+  .leaflet-control-attribution { background: rgba(255,255,255,.5) !important; border-radius: 8px 0 0 0; font-size: 10px; }
+  .city { color: #6b7388; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; pointer-events: none;
+          text-shadow: 0 0 4px #fff, 0 0 4px #fff, 0 0 2px #fff; }
+  .city:before { content: none; display: inline-block; width: 6px; height: 6px; border: 2px solid #2a3047; border-radius: 50%;
+                 background: #fff; margin-right: 5px; vertical-align: -1px; }
+  .leaflet-tooltip.pin-lbl { background: var(--glass-strong); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+             border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 8px 22px rgba(31,38,80,.22);
+             color: var(--ink); font-weight: 700; font-size: 13.5px; padding: 6px 10px; line-height: 1.3; }
+  .pin-lbl .num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; margin-right: 6px;
+                  color: #fff; font-size: 11.5px; background: linear-gradient(135deg, #ff5a5f, #e0245e); vertical-align: 1px; }
+  .pin-lbl .dv { font-weight: 400; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
+  .pin-lbl .rd { font-weight: 500; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 5px; }
+  .leaflet-tooltip.st-lbl { background: rgba(255,255,255,.72); border: 0; border-radius: 6px; box-shadow: none;
+             font-size: 11.5px; padding: 1px 5px; color: #2a3047; }
+  .leaflet-tooltip.pin-lbl:before, .leaflet-tooltip.st-lbl:before { display: none; }
+  .leaflet-tooltip.st-lbl.minor { opacity: .75; font-size: 10.5px; }
+  .leaflet-tooltip.st-lbl.hub { font-weight: 600; }
+  .bd-ic i { display: block; width: 7px; height: 7px; margin: 2px; background: #e0245e; border: 1.5px solid #fff;
+             transform: rotate(45deg); box-shadow: 0 0 0 1px rgba(224,36,94,.55); border-radius: 1px; }
+  .bd-ic.big i { width: 9px; height: 9px; margin: 1px; }
+  .pin-lbl .bd { color: #c0392b; }
+  .pin { filter: drop-shadow(0 4px 6px rgba(224,36,94,.45)); animation: drop .35s cubic-bezier(.3,1.4,.6,1); }
+  @keyframes drop { from { transform: translateY(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel" class="glass">
+  <div id="bar"><div class="field"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14182b" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <input id="q" placeholder="Станция или код ЕСР" autocomplete="off" enterkeyhint="search"></div>
+    <button id="go" disabled>Показать</button></div>
+  <div id="chips"></div>
+  <div id="list"><div class="hint">Загружаю справочник станций…</div></div>
+</div>
+<button id="edit" class="fab glass"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#14182b" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Изменить</button>
+<button id="legbtn" class="fab glass"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2.6" stroke-linecap="round"><path d="M4 7h16" stroke="#4f6cf7"/><path d="M4 12h16" stroke="#e0245e"/><path d="M4 17h16" stroke="#2ca02c"/></svg>Дороги</button>
+<div id="legend" class="glass"></div>
+<script>
+window.addEventListener("load", () => {
+  const tg = window.Telegram && Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+});
+
+const map = L.map("map", { preferCanvas: true, zoomControl: false, attributionControl: false, minZoom: 3, maxZoom: 16,
+                           maxBounds: [[22, 8], [80, 180]], maxBoundsViscosity: 1,
+                           worldCopyJump: false }).setView([55, 60], 3);
+L.control.attribution({ prefix: false }).addAttribution("© OpenStreetMap, Natural Earth").addTo(map);
+L.control.zoom({ position: "bottomright" }).addTo(map);
+map.createPane("stpane").style.zIndex = 450;     // точки станций поверх линий
+
+let ST = [];                 // [имя, другое имя, ЕСР, lat, lon, станция?, норм. имя, норм. другое]
+const picked = new Map();    // индекс -> станция
+const pins = L.layerGroup().addTo(map);
+const cityLayer = L.layerGroup();
+const stLayer = L.layerGroup().addTo(map);
+
+const KAZ = { "Қ": "К", "Ғ": "Г", "Ң": "Н", "Ө": "О", "Ұ": "У", "Ү": "У", "Һ": "Х", "І": "И", "Ә": "А", "Ў": "У", "Ҳ": "Х", "Ё": "Е", "Ї": "И", "Є": "Е", "Ґ": "Г" };
+function norm(s) {
+  s = (s || "").toUpperCase().replace(/[ҚҒҢӨҰҮҺІӘЎҲЁЇЄҐ]/g, c => KAZ[c]);
+  s = s.replace(/\(.*?\)/g, " ").replace(/(^|[^А-ЯA-Z])(ЭКСП|ЭКС|НАЛИВ|ПАРК|ПАСС|ТОВ|ПАССАЖИРСКАЯ|ТОВАРНАЯ)(?=[^А-ЯA-Z]|$)\.?/g, " ");
+  return s.replace(/[^0-9A-ZА-Я]/g, "");
+}
+// данные лежат рядом с index.html (так на GitHub) или в папке data/ (локально)
+let DP = null;
+const dp = () => DP || (DP = fetch("borders.json?v=13", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
+// на GitHub файлы зашифрованы (AES-GCM, map/encrypt_webapp.py); ключ приходит только в кнопке бота (?k=...)
+const KEY = new URLSearchParams(location.search).get("k");
+const CK = KEY && crypto.subtle ? crypto.subtle.importKey("raw",
+  Uint8Array.from(atob(KEY.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)), "AES-GCM", false, ["decrypt"]) : null;
+function locked() {
+  if (document.getElementById("locked")) return;
+  const d = document.createElement("div"); d.id = "locked";
+  d.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;" +
+    "background:#0f172a;color:#e2e8f0;font:600 18px system-ui,sans-serif;text-align:center;padding:24px";
+  d.textContent = "Откройте карту через бота UNIComplex: кнопка «Карта станций».";
+  document.body.appendChild(d);
+}
+const get = f => dp().then(p => fetch(p + f + "?v=13")).then(r => r.arrayBuffer()).then(async buf => {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0x7b || b[0] === 0x5b) return JSON.parse(new TextDecoder().decode(b));   // локально — открытый JSON
+  if (!CK) { locked(); throw new Error("no key"); }
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, await CK, b.slice(12));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { locked(); throw e; }
+});
+let RAILS = null, overview = null;
+const detail = L.layerGroup(), tileCache = {};
+function drawLines(lines, w) {          // линии одним слоем на дорогу — быстро на телефоне
+  const g = L.layerGroup(), byRoad = RAILS.roads.map(() => []), other = RAILS.roads.length - 1;
+  lines.forEach(([r, l]) => byRoad[r].push(l.map(p => [p[1], p[0]])));
+  byRoad.forEach((ls, r) => ls.length && L.polyline(ls, { interactive: false, color: RAILS.colors[r],
+    weight: r === other ? w * 0.6 : w, smoothFactor: 1, other: r === other, lineJoin: "round" }).addTo(g));
+  return g;
+}
+function updateRails() {                // при приближении — подробные линии OSM плитками 6°×8°
+  if (!RAILS || !RAILS.tiles) return;
+  const z = map.getZoom();
+  if (z < 7) {
+    detail.remove(); overview.addTo(map);
+    const w = z <= 3 ? 0.9 : z === 4 ? 1.2 : z === 5 ? 1.5 : 1.9;   // на мелком масштабе — тонкие линии
+    overview.eachLayer(l => l.setStyle({ weight: l.options.other ? w * 0.6 : w, opacity: z <= 4 ? 0.8 : 1 }));
+    return;
+  }
+  overview.remove(); detail.addTo(map);
+  const b = map.getBounds();
+  RAILS.tiles.forEach(t => {
+    const [la, lo] = t.split("_").map(Number);
+    if (!b.intersects([[la, lo], [la + 3, lo + 4]]) || tileCache[t]) return;
+    tileCache[t] = 1;
+    get("rt/" + t + ".json").then(ls => { tileCache[t] = drawLines(ls, 2.2).addTo(detail); });
+  });
+}
+const legend = document.getElementById("legend");
+document.getElementById("legbtn").onclick = () => legend.classList.toggle("on");
+
+Promise.all([get("countries.json"), get("rails.json"), get("cities.json")]).then(([cn, rails, cities]) => {
+  L.geoJSON(cn, { interactive: false, style: f => ({ fillColor: f.properties.c, fillOpacity: .92, color: "#ffffff", weight: 1.2, opacity: .9 }) }).addTo(map);
+  RAILS = rails;
+  overview = drawLines(rails.lines, 1.8).addTo(map);
+  const other = rails.roads.length - 1;
+  const used = new Set(rails.lines.map(x => x[0]));
+  legend.innerHTML = "<b>Дороги РФ</b>" + rails.roads.slice(0, -1).map((n, r) => used.has(r) && !(n === "Сахалинская")
+    ? `<div><i style="background:${rails.colors[r]}"></i>${n}</div>` : "").join("") +
+    `<div><i style="background:${rails.colors[other]}"></i>другие страны</div>`;
+  cities.forEach(([n, la, lo]) => L.marker([la, lo], { interactive: false,
+    icon: L.divIcon({ className: "city", html: n, iconSize: null, iconAnchor: [6, 8] }) }).addTo(cityLayer));
+  pins.bringToFront && pins.eachLayer(l => l.bringToFront && l.bringToFront());
+  zoomed();
+  updateRails();
+});
+let BORDER = {};             // погранпереходы: ЕСР -> [[ЕСР сопредельной, название, страна], ...]
+get("borders.json").then(d => { BORDER = d; zoomed(); }).catch(() => {});
+function borderText(s) {
+  const b = BORDER[s[2]];
+  if (!b) return "";
+  return "погранпереход → " + b.map(([c, n, cn]) => (n || "ст. " + c) + (cn ? " (" + cn + ")" : "")).join(", ");
+}
+get("stations.json").then(d => {
+  ST = d.map(s => [...s.slice(0, 9), norm(s[0]), s[9] || 0]);   // [9] норм. имя, [10] важность 0–3      // [название, отделение, ЕСР, lat, lon, дорога, параграфы, эксп., точность (0 код, 1 название, 2 примерно), норм.]
+  document.getElementById("list").innerHTML = "";
+  q.focus();
+});
+
+// ---------- поиск ----------
+const q = document.getElementById("q"), list = document.getElementById("list"), chips = document.getElementById("chips"),
+      go = document.getElementById("go"), panel = document.getElementById("panel"), edit = document.getElementById("edit");
+function search(text) {
+  const t = text.trim();
+  if (!t) return [];
+  const digits = t.replace(/\D/g, "");
+  if (digits.length >= 3 && !/[^\d\s]/.test(t)) {
+    const c = digits.length > 6 ? digits.slice(-6) : digits;          // «24 273605» -> 273605
+    return ST.map((s, i) => [s, i]).filter(([s]) => s[2].startsWith(c))
+             .sort((a, b) => (a[0][7] === 2) - (b[0][7] === 2) || a[0][2].localeCompare(b[0][2])).slice(0, 40).map(x => x[1]);
+  }
+  const k = norm(t);
+  if (k.length < 2) return [];
+  const scored = [];
+  ST.forEach((s, i) => {
+    let r = -1;
+    if (s[9] === k) r = 0;
+    else if (s[9].startsWith(k)) r = 1;
+    else if (k.length >= 4 && s[9].includes(k)) r = 2;
+    if (r >= 0) scored.push([r * 4 + (s[7] === 2 ? 2 : 0) + (s[3] == null ? 1 : 0), s[0].length, i]);
+  });
+  scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return scored.slice(0, 40).map(x => x[2]);
+}
+function divName(s) { return /ж\.д\./.test(s[1]) ? s[1] : s[1] + " отд."; }
+function road(s) {
+  return s[5] ? s[5] + (/(ая|ие)$/.test(s[5]) ? " ж.д." : "") : "";
+}
+function roadColor(s) {
+  const i = RAILS ? RAILS.roads.indexOf(s[5]) : -1;
+  return i >= 0 ? RAILS.colors[i] : "#5a6b8c";
+}
+function describe(s) {
+  return [s[2] ? "ЕСР " + s[2] : "",  road(s), s[1] ? divName(s) : "", s[6] ? "§ " + s[6] : "", borderText(s), s[7] === 2 ? "без грузовых операций" : "",
+          s[3] == null ? "нет на карте" : s[8] === 2 ? "≈ место примерное" : ""].filter(Boolean).join(" · ");
+}
+function renderList() {
+  if (!ST.length) return;
+  const res = search(q.value);
+  if (!q.value.trim()) { list.innerHTML = ""; return; }
+  list.innerHTML = res.length ? "" : '<div class="hint">Ничего не найдено. Попробуйте часть названия или код ЕСР.</div>';
+  res.forEach(i => {
+    const s = ST[i], el = document.createElement("div");
+    el.className = "it" + (picked.has(i) ? " on" : "");
+    el.innerHTML = `<span class="ck"></span><div><div class="nm"></div><div class="sub"><span class="dot" style="background:${roadColor(s)}"></span><span></span></div></div>`;
+    el.querySelector(".nm").textContent = s[0];
+    el.querySelector(".sub span:last-child").textContent = describe(s);
+    if (s[3] == null) { el.style.opacity = .5; el.querySelector(".ck").style.visibility = "hidden"; }
+    else el.onclick = () => { toggle(i); el.classList.toggle("on", picked.has(i)); };
+    list.appendChild(el);
+  });
+}
+function toggle(i) {
+  picked.has(i) ? picked.delete(i) : picked.set(i, ST[i]);
+  renderChips();
+}
+function renderChips() {
+  chips.innerHTML = "";
+  picked.forEach((s, i) => {
+    const c = document.createElement("span");
+    c.className = "chip";
+    c.textContent = s[0] + " " + s[2];
+    const x = document.createElement("b");
+    x.textContent = "×";
+    x.onclick = () => { picked.delete(i); renderChips(); renderList(); };
+    c.appendChild(x);
+    chips.appendChild(c);
+  });
+  go.disabled = !picked.size;
+  go.textContent = picked.size ? `Показать (${picked.size})` : "Показать";
+}
+let timer;
+q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(renderList, 150); });
+q.addEventListener("keydown", e => { if (e.key === "Enter") { q.blur(); renderList(); } });
+
+// ---------- показать на карте ----------
+const pinIcon = L.divIcon({ className: "pin", iconSize: [30, 40], iconAnchor: [15, 39], tooltipAnchor: [0, -40],
+  html: '<svg width="30" height="40" viewBox="0 0 30 40"><defs><linearGradient id="pg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6b6b"/><stop offset="1" stop-color="#e0245e"/></linearGradient></defs><path d="M15 39C15 39 29 23 29 14.5A14 14 0 0 0 1 14.5C1 23 15 39 15 39Z" fill="url(#pg)" stroke="#fff" stroke-width="2"/><circle cx="15" cy="14.5" r="5" fill="#fff"/></svg>' });
+go.onclick = () => {
+  pins.clearLayers();
+  const pts = [];
+  [...picked.values()].forEach((s, n) => {
+    pts.push([s[3], s[4]]);
+    L.marker([s[3], s[4]], { icon: pinIcon, zIndexOffset: 1000 })
+      .bindTooltip(`${picked.size > 1 ? `<span class="num">${n + 1}</span>` : ""}${esc(s[0])}${s[2] ? " · " + s[2] : ""}<div class="rd"><span class="dot" style="background:${roadColor(s)}"></span>${esc(road(s))}${s[8] === 2 ? " · ≈ примерно" : ""}</div>${s[1] ? `<div class="dv">${esc(divName(s))}</div>` : ""}${BORDER[s[2]] ? `<div class="dv bd">⛳ ${esc(borderText(s))}</div>` : ""}`,
+                   { permanent: true, direction: "top", className: "pin-lbl" })
+      .addTo(pins);
+  });
+  panel.classList.add("hide");
+  edit.style.display = "flex";
+  if (pts.length === 1) map.setView(pts[0], 8);
+  else map.fitBounds(pts, { padding: [60, 60], maxZoom: 9 });
+};
+edit.onclick = () => { panel.classList.remove("hide"); edit.style.display = "none"; };
+map.on("click", () => { legend.classList.remove("on"); if (!panel.classList.contains("hide") && picked.size) go.onclick(); });
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+// ---------- подписи городов и станций при приближении ----------
+function zoomed() {
+  const z = map.getZoom();
+  z >= 4 && z <= 6 ? cityLayer.addTo(map) : cityLayer.remove();
+  stLayer.clearLayers();
+  if (z < 5 || !ST.length) return;
+  // как в «ТМ карте»: крупные узлы видны уже на общем виде, остальное — по мере приближения
+  const minRank = z >= 11 ? 0 : z >= 8 ? 1 : z >= 7 ? 2 : 3;
+  const b = map.getBounds().pad(0.1);
+  const vis = ST.filter(s => s[3] != null && s[10] >= minRank && b.contains([s[3], s[4]]))
+                .sort((a, c) => c[10] - a[10]);
+  const busy = new Set(), CW = 130, CH = 20;           // сетка занятых подписей, чтобы не налезали
+  let n = 0;
+  for (const s of vis) {
+    if (++n > 1200) break;
+    const minor = s[10] === 0, big = s[10] >= 2;
+    const hub = s[10] === 3;
+    const isB = !!BORDER[s[2]];
+    // узлы — белая точка с кольцом цвета дороги; обычные — поменьше; без грузовых операций — серая точка;
+    // погранпереходы — красный ромбик
+    const r = hub ? (z <= 6 ? 3 : z <= 9 ? 3.5 : 4.5) : z <= 8 ? 2.5 : z <= 10 ? 3 : 4;
+    const m = isB
+      ? L.marker([s[3], s[4]], { pane: "stpane", icon: L.divIcon({ className: "bd-ic" + (z >= 9 ? " big" : ""),
+          iconSize: [12, 12], iconAnchor: [6, 6], tooltipAnchor: [6, 0], html: "<i></i>" }) })
+      : L.circleMarker([s[3], s[4]], minor
+      ? { pane: "stpane", radius: z >= 13 ? 2.5 : 2, color: "#9aa3b5", weight: 0, fillColor: "#9aa3b5", fillOpacity: 1 }
+      : { pane: "stpane", radius: r, color: roadColor(s), weight: hub ? 2 : 1.6, fillColor: "#fff", fillOpacity: 1 });
+    const p = map.latLngToContainerPoint([s[3], s[4]]);
+    const cell = Math.floor(p.x / CW) + ":" + Math.floor(p.y / CH);
+    const near = [cell, Math.floor((p.x - CW / 2) / CW) + ":" + Math.floor(p.y / CH)];
+    const lblZ = minor ? 12 : hub || isB ? 6 : s[10] === 2 ? 8 : 9;
+    const label = z >= lblZ && !near.some(k => busy.has(k));
+    const txt = z >= 10 ? `${s[0]} ${s[2]}` : s[0];
+    m.bindTooltip(txt + (z >= 10 && z < 11 && !minor ? " · " + road(s) : ""),
+                  { permanent: label, direction: "right", className: "st-lbl" + (minor ? " minor" : "") + (s[10] === 3 && z <= 8 ? " hub" : "") });
+    if (label) near.forEach(k => busy.add(k));
+    m.addTo(stLayer);
+  }
+}map.on("zoomend moveend", zoomed);
+map.on("zoomend moveend", updateRails);
+</script>
+</body>
+</html>
