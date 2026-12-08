@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -131,8 +131,28 @@ function norm(s) {
 }
 // данные лежат рядом с index.html (так на GitHub) или в папке data/ (локально)
 let DP = null;
-const dp = () => DP || (DP = fetch("borders.json?v=11", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
-const get = f => dp().then(p => fetch(p + f + "?v=11")).then(r => r.json());
+const dp = () => DP || (DP = fetch("borders.json?v=13", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
+// на GitHub файлы зашифрованы (AES-GCM, map/encrypt_webapp.py); ключ приходит только в кнопке бота (?k=...)
+const KEY = new URLSearchParams(location.search).get("k");
+const CK = KEY && crypto.subtle ? crypto.subtle.importKey("raw",
+  Uint8Array.from(atob(KEY.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)), "AES-GCM", false, ["decrypt"]) : null;
+function locked() {
+  if (document.getElementById("locked")) return;
+  const d = document.createElement("div"); d.id = "locked";
+  d.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;" +
+    "background:#0f172a;color:#e2e8f0;font:600 18px system-ui,sans-serif;text-align:center;padding:24px";
+  d.textContent = "Откройте карту через бота UNIComplex: кнопка «Карта станций».";
+  document.body.appendChild(d);
+}
+const get = f => dp().then(p => fetch(p + f + "?v=13")).then(r => r.arrayBuffer()).then(async buf => {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0x7b || b[0] === 0x5b) return JSON.parse(new TextDecoder().decode(b));   // локально — открытый JSON
+  if (!CK) { locked(); throw new Error("no key"); }
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, await CK, b.slice(12));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { locked(); throw e; }
+});
 let RAILS = null, overview = null;
 const detail = L.layerGroup(), tileCache = {};
 function drawLines(lines, w) {          // линии одним слоем на дорогу — быстро на телефоне
