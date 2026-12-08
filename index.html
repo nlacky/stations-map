@@ -127,7 +127,10 @@ function norm(s) {
   s = s.replace(/\(.*?\)/g, " ").replace(/(^|[^А-ЯA-Z])(ЭКСП|ЭКС|НАЛИВ|ПАРК|ПАСС|ТОВ|ПАССАЖИРСКАЯ|ТОВАРНАЯ)(?=[^А-ЯA-Z]|$)\.?/g, " ");
   return s.replace(/[^0-9A-ZА-Я]/g, "");
 }
-const get = f => fetch("data/" + f + "?v=9").then(r => r.json());
+// данные лежат рядом с index.html (так на GitHub) или в папке data/ (локально)
+let DP = null;
+const dp = () => DP || (DP = fetch("borders.json?v=10", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
+const get = f => dp().then(p => fetch(p + f + "?v=10")).then(r => r.json());
 let RAILS = null, overview = null;
 const detail = L.layerGroup(), tileCache = {};
 function drawLines(lines, w) {          // линии одним слоем на дорогу — быстро на телефоне
