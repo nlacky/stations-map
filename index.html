@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -68,9 +68,9 @@
   .leaflet-control-zoom a { background: transparent !important; color: var(--ink) !important; width: 40px !important;
        height: 40px !important; line-height: 40px !important; border-color: rgba(255,255,255,.6) !important; }
   .leaflet-control-attribution { background: rgba(255,255,255,.5) !important; border-radius: 8px 0 0 0; font-size: 10px; }
-  .city { color: #2a3047; font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  .city { color: #6b7388; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; pointer-events: none;
           text-shadow: 0 0 4px #fff, 0 0 4px #fff, 0 0 2px #fff; }
-  .city:before { content: ""; display: inline-block; width: 6px; height: 6px; border: 2px solid #2a3047; border-radius: 50%;
+  .city:before { content: none; display: inline-block; width: 6px; height: 6px; border: 2px solid #2a3047; border-radius: 50%;
                  background: #fff; margin-right: 5px; vertical-align: -1px; }
   .leaflet-tooltip.pin-lbl { background: var(--glass-strong); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
              border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 8px 22px rgba(31,38,80,.22);
@@ -84,8 +84,9 @@
   .leaflet-tooltip.pin-lbl:before, .leaflet-tooltip.st-lbl:before { display: none; }
   .leaflet-tooltip.st-lbl.minor { opacity: .75; font-size: 10.5px; }
   .leaflet-tooltip.st-lbl.hub { font-weight: 600; }
-  .bd-ic i { display: block; width: 9px; height: 9px; margin: 1px; background: #fff; border: 2.5px solid; transform: rotate(45deg);
-             box-shadow: 0 0 0 1.5px #e0245e; }
+  .bd-ic i { display: block; width: 7px; height: 7px; margin: 2px; background: #e0245e; border: 1.5px solid #fff;
+             transform: rotate(45deg); box-shadow: 0 0 0 1px rgba(224,36,94,.55); border-radius: 1px; }
+  .bd-ic.big i { width: 9px; height: 9px; margin: 1px; }
   .pin-lbl .bd { color: #c0392b; }
   .pin { filter: drop-shadow(0 4px 6px rgba(224,36,94,.45)); animation: drop .35s cubic-bezier(.3,1.4,.6,1); }
   @keyframes drop { from { transform: translateY(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -109,7 +110,8 @@ window.addEventListener("load", () => {
   if (tg) { tg.ready(); tg.expand(); }
 });
 
-const map = L.map("map", { preferCanvas: true, zoomControl: false, attributionControl: false, minZoom: 2, maxZoom: 16,
+const map = L.map("map", { preferCanvas: true, zoomControl: false, attributionControl: false, minZoom: 3, maxZoom: 16,
+                           maxBounds: [[22, 8], [80, 180]], maxBoundsViscosity: 1,
                            worldCopyJump: false }).setView([55, 60], 3);
 L.control.attribution({ prefix: false }).addAttribution("© OpenStreetMap, Natural Earth").addTo(map);
 L.control.zoom({ position: "bottomright" }).addTo(map);
@@ -129,21 +131,26 @@ function norm(s) {
 }
 // данные лежат рядом с index.html (так на GitHub) или в папке data/ (локально)
 let DP = null;
-const dp = () => DP || (DP = fetch("borders.json?v=10", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
-const get = f => dp().then(p => fetch(p + f + "?v=10")).then(r => r.json());
+const dp = () => DP || (DP = fetch("borders.json?v=11", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
+const get = f => dp().then(p => fetch(p + f + "?v=11")).then(r => r.json());
 let RAILS = null, overview = null;
 const detail = L.layerGroup(), tileCache = {};
 function drawLines(lines, w) {          // линии одним слоем на дорогу — быстро на телефоне
   const g = L.layerGroup(), byRoad = RAILS.roads.map(() => []), other = RAILS.roads.length - 1;
   lines.forEach(([r, l]) => byRoad[r].push(l.map(p => [p[1], p[0]])));
   byRoad.forEach((ls, r) => ls.length && L.polyline(ls, { interactive: false, color: RAILS.colors[r],
-    weight: r === other ? w * 0.6 : w, smoothFactor: 1 }).addTo(g));
+    weight: r === other ? w * 0.6 : w, smoothFactor: 1, other: r === other, lineJoin: "round" }).addTo(g));
   return g;
 }
 function updateRails() {                // при приближении — подробные линии OSM плитками 6°×8°
   if (!RAILS || !RAILS.tiles) return;
   const z = map.getZoom();
-  if (z < 7) { detail.remove(); overview.addTo(map); return; }
+  if (z < 7) {
+    detail.remove(); overview.addTo(map);
+    const w = z <= 3 ? 0.9 : z === 4 ? 1.2 : z === 5 ? 1.5 : 1.9;   // на мелком масштабе — тонкие линии
+    overview.eachLayer(l => l.setStyle({ weight: l.options.other ? w * 0.6 : w, opacity: z <= 4 ? 0.8 : 1 }));
+    return;
+  }
   overview.remove(); detail.addTo(map);
   const b = map.getBounds();
   RAILS.tiles.forEach(t => {
@@ -285,7 +292,7 @@ const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 // ---------- подписи городов и станций при приближении ----------
 function zoomed() {
   const z = map.getZoom();
-  z >= 4 ? cityLayer.addTo(map) : cityLayer.remove();
+  z >= 4 && z <= 6 ? cityLayer.addTo(map) : cityLayer.remove();
   stLayer.clearLayers();
   if (z < 5 || !ST.length) return;
   // как в «ТМ карте»: крупные узлы видны уже на общем виде, остальное — по мере приближения
@@ -298,18 +305,22 @@ function zoomed() {
   for (const s of vis) {
     if (++n > 1200) break;
     const minor = s[10] === 0, big = s[10] >= 2;
-    const r = minor ? 3 : z <= 7 ? (s[10] === 3 ? 4.5 : 3.5) : 4.5;
+    const hub = s[10] === 3;
     const isB = !!BORDER[s[2]];
+    // узлы — белая точка с кольцом цвета дороги; обычные — поменьше; без грузовых операций — серая точка;
+    // погранпереходы — красный ромбик
+    const r = hub ? (z <= 6 ? 3 : z <= 9 ? 3.5 : 4.5) : z <= 8 ? 2.5 : z <= 10 ? 3 : 4;
     const m = isB
-      ? L.marker([s[3], s[4]], { pane: "stpane", icon: L.divIcon({ className: "bd-ic", iconSize: [12, 12], iconAnchor: [6, 6], tooltipAnchor: [6, 0],
-          html: `<i style="border-color:${roadColor(s)}"></i>` }) })
+      ? L.marker([s[3], s[4]], { pane: "stpane", icon: L.divIcon({ className: "bd-ic" + (z >= 9 ? " big" : ""),
+          iconSize: [12, 12], iconAnchor: [6, 6], tooltipAnchor: [6, 0], html: "<i></i>" }) })
       : L.circleMarker([s[3], s[4]], minor
-      ?{ pane: "stpane", radius: r, color: "#8a94a8", weight: 1.5, fillColor: "#fff", fillOpacity: 1 }
-      : { pane: "stpane", radius: r, color: roadColor(s), weight: big && z <= 7 ? 2.5 : 2.2, fillColor: "#fff", fillOpacity: 1 });
+      ? { pane: "stpane", radius: z >= 13 ? 2.5 : 2, color: "#9aa3b5", weight: 0, fillColor: "#9aa3b5", fillOpacity: 1 }
+      : { pane: "stpane", radius: r, color: roadColor(s), weight: hub ? 2 : 1.6, fillColor: "#fff", fillOpacity: 1 });
     const p = map.latLngToContainerPoint([s[3], s[4]]);
     const cell = Math.floor(p.x / CW) + ":" + Math.floor(p.y / CH);
     const near = [cell, Math.floor((p.x - CW / 2) / CW) + ":" + Math.floor(p.y / CH)];
-    const label = (minor ? z >= 12 : z >= 6) && !near.some(k => busy.has(k));
+    const lblZ = minor ? 12 : hub || isB ? 6 : s[10] === 2 ? 8 : 9;
+    const label = z >= lblZ && !near.some(k => busy.has(k));
     const txt = z >= 10 ? `${s[0]} ${s[2]}` : s[0];
     m.bindTooltip(txt + (z >= 10 && z < 11 && !minor ? " · " + road(s) : ""),
                   { permanent: label, direction: "right", className: "st-lbl" + (minor ? " minor" : "") + (s[10] === 3 && z <= 8 ? " hub" : "") });
