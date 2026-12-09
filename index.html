@@ -12,7 +12,7 @@
           --ink: #14182b; --muted: #5d6478; --accent1: #4f6cf7; --accent2: #8a5cf6; --blur: blur(18px) saturate(170%); }
   html, body { margin: 0; height: 100%; font: 15px/1.35 -apple-system, "SF Pro Text", "Segoe UI", Roboto, Arial, sans-serif;
                color: var(--ink); -webkit-font-smoothing: antialiased; }
-  #map { position: absolute; inset: 0; background: radial-gradient(circle at 20% 10%, #dcefff 0%, #b9d9ee 45%, #a3c7e3 100%); }
+  #map { position: absolute; inset: 0; background: #5b76b7; }
   .glass { background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
            border: 1px solid var(--edge); box-shadow: 0 10px 30px rgba(31,38,80,.18), inset 0 1px 0 rgba(255,255,255,.6); }
   #panel { position: absolute; z-index: 1000; top: 10px; left: 10px; right: 10px; max-width: 540px; margin: 0 auto;
@@ -116,6 +116,8 @@ const map = L.map("map", { preferCanvas: true, zoomControl: false, attributionCo
 L.control.attribution({ prefix: false }).addAttribution("© OpenStreetMap, Natural Earth").addTo(map);
 L.control.zoom({ position: "bottomright" }).addTo(map);
 map.createPane("stpane").style.zIndex = 450;     // точки станций поверх линий
+map.createPane("land").style.zIndex = 340;       // страны
+map.createPane("water").style.zIndex = 350;      // озёра и реки — над странами, под дорогами (400)
 
 let ST = [];                 // [имя, другое имя, ЕСР, lat, lon, станция?, норм. имя, норм. другое]
 const picked = new Map();    // индекс -> станция
@@ -131,7 +133,7 @@ function norm(s) {
 }
 // данные лежат рядом с index.html (так на GitHub) или в папке data/ (локально)
 let DP = null;
-const dp = () => DP || (DP = fetch("borders.json?v=13", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
+const dp = () => DP || (DP = fetch("borders.json?v=15", { method: "HEAD" }).then(r => r.ok ? "" : "data/").catch(() => "data/"));
 // на GitHub файлы зашифрованы (AES-GCM, map/encrypt_webapp.py); ключ приходит только в кнопке бота (?k=...)
 const KEY = new URLSearchParams(location.search).get("k");
 const CK = KEY && crypto.subtle ? crypto.subtle.importKey("raw",
@@ -144,7 +146,7 @@ function locked() {
   d.textContent = "Откройте карту через бота UNIComplex: кнопка «Карта станций».";
   document.body.appendChild(d);
 }
-const get = f => dp().then(p => fetch(p + f + "?v=13")).then(r => r.arrayBuffer()).then(async buf => {
+const get = f => dp().then(p => fetch(p + f + "?v=15")).then(r => r.arrayBuffer()).then(async buf => {
   const b = new Uint8Array(buf);
   if (b[0] === 0x7b || b[0] === 0x5b) return JSON.parse(new TextDecoder().decode(b));   // локально — открытый JSON
   if (!CK) { locked(); throw new Error("no key"); }
@@ -184,7 +186,14 @@ const legend = document.getElementById("legend");
 document.getElementById("legbtn").onclick = () => legend.classList.toggle("on");
 
 Promise.all([get("countries.json"), get("rails.json"), get("cities.json")]).then(([cn, rails, cities]) => {
-  L.geoJSON(cn, { interactive: false, style: f => ({ fillColor: f.properties.c, fillOpacity: .92, color: "#ffffff", weight: 1.2, opacity: .9 }) }).addTo(map);
+  // страны без линий границ: обводка цветом самой страны закрывает волосяные щели
+  L.geoJSON(cn, { pane: "land", interactive: false, style: f => ({ fillColor: f.properties.c, fillOpacity: 1, color: f.properties.c, weight: 0.6, opacity: 1 }) }).addTo(map);
+  get("water.json").then(w => {          // озёра и реки атласа — под дорогами
+    if (w.lakes) L.geoJSON(w.lakes, { pane: "water", interactive: false, style: { fillColor: w.color, fillOpacity: 1, stroke: false } }).addTo(map);
+    const rv = L.polyline(w.rivers.map(l => l.map(p => [p[1], p[0]])), { pane: "water", interactive: false, color: w.color, weight: 1, opacity: .9 });
+    const show = () => map.getZoom() >= 5 ? rv.addTo(map) : rv.remove();
+    map.on("zoomend", show); show();
+  }).catch(() => {});
   RAILS = rails;
   overview = drawLines(rails.lines, 1.8).addTo(map);
   const other = rails.roads.length - 1;
