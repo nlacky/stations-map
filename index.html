@@ -134,6 +134,7 @@
   @keyframes boot-spin{to{transform:rotate(360deg)}}
   @media(prefers-reduced-motion:reduce){.boot-ring,#tile-loading:before{animation-duration:3s}#map-boot{transition:none}}
   .leaflet-atlas-canvas{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
+  .atlas-lines{position:absolute;left:0;top:0;pointer-events:none;overflow:hidden}
 </style>
 </head>
 <body>
@@ -270,7 +271,7 @@ async function decodeJSON(data) {
   }
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
 }
-const get = (f,options={}) => dp().then(p=>fetch(p+f+'?v=atlas15',{signal:options.signal,cache:'force-cache'})).then(r=>{
+const get = (f,options={}) => dp().then(p=>fetch(p+f+(f==='manifest-v18.json'?'?v=atlas18':'?v=atlas15'),{signal:options.signal,cache:'force-cache'})).then(r=>{
   if(!r.ok)throw new Error(f+' HTTP '+r.status);
   return r.arrayBuffer();
 }).then(async buf=>{
@@ -287,6 +288,7 @@ const get = (f,options={}) => dp().then(p=>fetch(p+f+'?v=atlas15',{signal:option
 });
 function drawAtlasFrame(canvas,message){
   const {view}=message;
+  if(view.linesOnly){canvas.width=canvas.height=1;canvas.style.width=view.width+'px';canvas.style.height=view.height+'px';return}
   canvas.width=Math.ceil(view.width*view.dpr);canvas.height=Math.ceil(view.height*view.dpr);
   canvas.style.width=view.width+'px';canvas.style.height=view.height+'px';
   const ctx=canvas.getContext('2d',{alpha:false});
@@ -306,9 +308,11 @@ const FullAtlasLayer=L.Layer.extend({
   onAdd(m){
     this.background=L.DomUtil.create('canvas','leaflet-atlas-canvas leaflet-zoom-animated');this.foreground=L.DomUtil.create('canvas','leaflet-atlas-canvas leaflet-zoom-animated');
     this.getPane('land').append(this.background,this.foreground);
+    this.vectorSVG=document.createElementNS('http://www.w3.org/2000/svg','svg');this.vectorSVG.setAttribute('class','atlas-lines');
+    this.vectorGroup=document.createElementNS(this.vectorSVG.namespaceURI,'g');this.vectorSVG.append(this.vectorGroup);this.getPane('land').append(this.vectorSVG);
     this.sequence=0;this.ready=false;this.rendered=null;this.globalRendered=null;this.pending=false;this.scheduled=0;this.motion=null;
   },
-  onRemove(){this.worker?.terminate();this.background.remove();this.foreground.remove()},
+  onRemove(){this.worker?.terminate();cancelAnimationFrame(this.vectorAnimation);this.background.remove();this.foreground.remove();this.vectorSVG.remove()},
   getEvents(){return {move:this.move,zoom:this.move,zoomend:this.move,moveend:this.move,resize:this.move,viewreset:this.move,zoomanim:this.animateZoom}},
   position(canvas,frame){
     if(!frame)return;
@@ -318,9 +322,44 @@ const FullAtlasLayer=L.Layer.extend({
     const point=target?this._map.project(northWest,zoom).subtract(this._map._getNewPixelOrigin(target.center,zoom)):this._map.latLngToLayerPoint(northWest);
     L.DomUtil.setTransform(canvas,point,scale);
   },
-  animateZoom(event){this.animationTarget=event;this.position(this.background,this.globalRendered);this.position(this.foreground,this.rendered)},
+  isZooming(){return this._map._animatingZoom||this._map.touchZoom?._zooming},
+  updateVectors(){
+    if(!this.rendered)return;
+    const size=this._map.getSize(),base=this._map.getContainer().getBoundingClientRect(),rect=this.foreground.getBoundingClientRect();
+    this.vectorSVG.setAttribute('width',size.x);this.vectorSVG.setAttribute('height',size.y);
+    L.DomUtil.setPosition(this.vectorSVG,this._map.containerPointToLayerPoint([0,0]));
+    const scale=rect.width/this.rendered.width,zoom=this.rendered.zoom+Math.log2(scale);
+    this.vectorGroup.setAttribute('transform',`translate(${rect.left-base.left} ${rect.top-base.top}) scale(${scale})`);
+    const width=zoom<=3?.9:zoom<=5?.9+(zoom-3)*.3:zoom<6?1.5+(zoom-5)*.4:zoom<7?1.9+(zoom-6)*.3:2.2;
+    for(const item of this.vectorStyles||[]){
+      const stroke=item.kind==='river'?1:item.kind==='ferry'?1.1:item.kind==='bridge'?Math.max(2.4,width):width*(item.other?.6+.4*Math.max(0,Math.min(1,zoom-6)):1);
+      const alpha=item.kind==='river'?.9:item.kind==='ferry'?1:.8+.2*Math.max(0,Math.min(1,zoom-4));
+      if(item.width!==stroke){item.path.setAttribute('stroke-width',stroke);item.width=stroke}
+      if(item.alpha!==alpha){item.path.setAttribute('opacity',alpha);item.alpha=alpha}
+    }
+  },
+  setVectors(operations){
+    const fragment=document.createDocumentFragment();this.vectorStyles=[];
+    for(const op of operations||[]){
+      const path=document.createElementNS(this.vectorSVG.namespaceURI,'path'),parts=[];
+      for(let i=0;i<op.points.length;i+=3)parts.push((op.points[i]===0?'M':'L')+op.points[i+1].toFixed(2)+' '+op.points[i+2].toFixed(2));
+      path.setAttribute('d',parts.join(''));path.setAttribute('fill','none');path.setAttribute('stroke',op.stroke);
+      path.setAttribute('stroke-width',op.width);path.setAttribute('opacity',op.alpha);path.setAttribute('vector-effect','non-scaling-stroke');
+      path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');
+      if(op.dash?.length)path.setAttribute('stroke-dasharray',op.dash.join(' '));fragment.append(path);
+      this.vectorStyles.push({path,kind:op.kind,other:op.other,width:op.width,alpha:op.alpha});
+    }
+    this.vectorGroup.replaceChildren(fragment);
+  },
+  animateZoom(event){
+    this.animationTarget=event;this.position(this.background,this.globalRendered);this.position(this.foreground,this.rendered);
+    cancelAnimationFrame(this.vectorAnimation);
+    const tick=()=>{this.updateVectors();if(this._map._animatingZoom)this.vectorAnimation=requestAnimationFrame(tick)};
+    this.vectorAnimation=requestAnimationFrame(tick);
+  },
   move(){
     this.position(this.background,this.globalRendered);this.position(this.foreground,this.rendered);
+    this.updateVectors();
     const now=performance.now(),center=this._map.project(this._map.getCenter(),this._map.getZoom());
     const size=this._map.getSize();
     if(this.motion&&this.motion.zoom===this._map.getZoom()&&now-this.motion.time<180&&
@@ -328,7 +367,7 @@ const FullAtlasLayer=L.Layer.extend({
       const dt=Math.max(16,now-this.motion.time);this.velocity={x:(center.x-this.motion.x)/dt,y:(center.y-this.motion.y)/dt};
     }else this.velocity={x:0,y:0};
     this.motion={x:center.x,y:center.y,time:now,zoom:this._map.getZoom()};
-    if(!this.ready||this.scheduled)return;
+    if(!this.ready||this.scheduled||this.isZooming())return;
     this.scheduled=requestAnimationFrame(()=>{this.scheduled=0;this.requestView()});
   },
   currentView(){
@@ -339,7 +378,7 @@ const FullAtlasLayer=L.Layer.extend({
     // prediction could put a new frame outside its own coverage threshold.
     const dx=Math.max(-size.x*.2,Math.min(size.x*.2,(this.velocity?.x||0)*100));
     const dy=Math.max(-size.y*.3,Math.min(size.y*.3,(this.velocity?.y||0)*100));
-    return {id:++this.sequence,zoom:m.getZoom(),x:Math.floor(center.x+dx-width/2),y:Math.floor(center.y+dy-height/2),width,height,dpr};
+    return {id:++this.sequence,zoom:m.getZoom(),x:Math.floor(center.x+dx-width/2),y:Math.floor(center.y+dy-height/2),width,height,dpr,vectorLines:true,linesOnly:m.getZoom()===3};
   },
   globalView(){
     const northWest=this._map.project([80,8],4),southEast=this._map.project([22,180],4);
@@ -351,7 +390,7 @@ const FullAtlasLayer=L.Layer.extend({
     return c.x-s.x*.85>=frame.x&&c.y-s.y*.85>=frame.y&&c.x+s.x*.85<=frame.x+frame.width&&c.y+s.y*.85<=frame.y+frame.height;
   },
   requestView(){
-    if(this.globalRendered?.styleZoom===this._map.getZoom()){this.foreground.style.visibility='hidden';return}
+    if(this.isZooming())return;
     this.foreground.style.visibility='visible';
     if(this.covers(this.rendered)||this.pending)return;
     this.pending=true;this.worker.postMessage({type:'view',view:this.currentView()});
@@ -370,7 +409,7 @@ const FullAtlasLayer=L.Layer.extend({
       }else{
         if(!KEY){locked();return}
         mapBoot.phase('Загружаем всю карту…');
-        const manifest=await get('manifest.json'),prefix=await dp();
+        const manifest=await get('manifest-v18.json'),prefix=await dp();
         const url=new URL(prefix+manifest.file,location.href).href;
         let cache;try{cache=await caches.open('etran-atlas-v14')}catch(e){}
         const allowed=[url];
@@ -383,7 +422,7 @@ const FullAtlasLayer=L.Layer.extend({
           return {bytes,cached};
         };
         const geometryPromise=asset(url);
-        const previewPromise=manifest.preview?(async()=>{
+        const previewPromise=manifest.preview&&manifest.previewStyle==='land-only-v18'?(async()=>{
           const previewUrl=new URL(prefix+manifest.preview,location.href).href;allowed.push(previewUrl);
           const result=await asset(previewUrl),bytes=new Uint8Array(result.bytes);
           const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await CK,bytes.slice(12));
@@ -397,7 +436,7 @@ const FullAtlasLayer=L.Layer.extend({
       if(preview){drawAtlasFrame(this.background,{...preview});this.globalRendered=preview.view;this.position(this.background,preview.view)}
       this.worker=window.ATLAS_WORKER_SOURCE
         ?new Worker(URL.createObjectURL(new Blob([window.ATLAS_WORKER_SOURCE],{type:'application/javascript'})))
-        :new Worker('lib/atlas-worker-v14.js?v=17');
+        :new Worker('lib/atlas-worker-v18.js?v=18');
       this.worker.onerror=()=>mapBoot.fail('Не удалось подготовить карту. Попробуйте ещё раз.');
       this.worker.onmessage=event=>{
         const message=event.data;
@@ -406,8 +445,8 @@ const FullAtlasLayer=L.Layer.extend({
           RAILS=message.meta;buildRoadLegend(RAILS);mapMetrics.geometryDecodeMs=message.decodeMs;
           mapMetrics.geometryPoints=message.meta.points;mapMetrics.geometryChecksum=message.meta.checksum;
           mapBoot.mark('countries');mapBoot.mark('water');zoomed();
-          if(this.globalRendered?.styleZoom===this._map.getZoom()){this.pending=false;this.ready=true;mapBoot.mark('rails');mapMetrics.vectorFrames=(mapMetrics.vectorFrames||0)+1}
         }else if(message.type==='frame'){
+          if(!message.global&&this.isZooming()){message.bitmap?.close?.();this.pending=false;return}
           if(!message.global && message.view.zoom!==this._map.getZoom()){
             message.bitmap?.close?.();this.pending=false;this.requestView();return;
           }
@@ -415,13 +454,14 @@ const FullAtlasLayer=L.Layer.extend({
           drawAtlasFrame(target,message);
           if(message.global){
             this.globalRendered=message.view;
-            if(message.view.styleZoom===this._map.getZoom()){this.pending=false;this.ready=true;mapBoot.mark('rails');mapMetrics.vectorFrames=(mapMetrics.vectorFrames||0)+1}
           }
           else{
+            this.setVectors(message.vectorLines);
             this.rendered=message.view;this.pending=false;this.ready=true;mapBoot.mark('rails');
             mapMetrics.lastVectorRenderMs=message.ms;mapMetrics.vectorFrames=(mapMetrics.vectorFrames||0)+1;
           }
           this.position(target,message.view);
+          this.updateVectors();
           this.requestView();
         }else if(message.type==='error'){
           mapMetrics.workerError=message.message;
@@ -591,6 +631,14 @@ function stationKind(station) {
 // Размещение подписей по измеренной ширине текста.
 // Утверждённый вариант Г. Растровые значки рисуются в тройном разрешении.
 const stationSymbolCache = new Map();
+const freightSymbolCache = new Map();
+function freightSymbol(color,radius){
+  const key=color+':'+radius;if(freightSymbolCache.has(key))return freightSymbolCache.get(key);
+  const size=radius*2+2,center=radius+1;
+  const icon=L.divIcon({className:'freight-icon',iconSize:[size,size],iconAnchor:[center,center],
+    html:`<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${center}" cy="${center}" r="${radius}" fill="#fff" stroke="${color}" stroke-width="1.5"/></svg>`});
+  freightSymbolCache.set(key,icon);return icon;
+}
 function stationSymbol(kind, size) {
   const key = kind + ":" + size;
   if (stationSymbolCache.has(key)) return stationSymbolCache.get(key);
@@ -735,8 +783,7 @@ function renderStations() {
     const symbolSize = z>=14 ? 12 : 10;
     const marker = border || passenger
       ? L.marker(latlng,{pane:"stpane",icon:stationSymbol(border ? "border" : "passenger",symbolSize)})
-      : L.circleMarker(latlng,{pane:"stpane",radius,color:roadColor(station),
-          weight:1.5,fillColor:"#fff",fillOpacity:1});
+      : L.marker(latlng,{pane:"stpane",icon:freightSymbol(roadColor(station),radius),stationCode:station[2]});
     marker.bindTooltip(esc(stationTitle(station)) + (station[2] ? " · " + esc(station[2]) : "") +
         (station[5] ? "<br>" + esc(road(station)) : "")+geographyHTML(station), {direction:"top",className:"station-info"});
     marker.addTo(stLayer);
