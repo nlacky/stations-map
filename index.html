@@ -19,7 +19,7 @@
   #panel.hide { transform: translateY(-120%); opacity: 0; pointer-events: none; }
   #bar { display: flex; gap: 8px; padding: 10px; align-items: center; }
   .field { flex: 1; position: relative; min-width: 0; }
-  .field svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); opacity: .55; }
+  .field > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); opacity: .55; }
   #q { width: 100%; box-sizing: border-box; font-size: 16px; padding: 11px 12px 11px 38px; border-radius: 14px; outline: none;
        border: 1px solid rgba(255,255,255,.9); background: rgba(255,255,255,.7); color: var(--ink); transition: box-shadow .2s; }
   #q:focus { box-shadow: 0 0 0 3px rgba(79,108,247,.25); }
@@ -27,11 +27,12 @@
   #q::placeholder {font-size:14px;color:#72798b;opacity:1;}
   .station-star {color:#b16b1e;font-weight:600;}
   .geography-note {font-size:12px;color:#625341;margin-top:3px;}
-  @media(max-width:380px){#bar{gap:6px;padding:8px}#go{padding:11px 10px}#q{padding-left:32px}.field svg{left:9px}#q::placeholder{font-size:13px}}
+  @media(max-width:380px){#bar{gap:6px;padding:8px}#go{padding:11px 10px}#q{padding-left:32px}.field > svg{left:9px}#q::placeholder{font-size:13px}}
   button { font: inherit; border: 0; cursor: pointer; }
   #clear-search { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px;
-                  padding: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 24px;
+                  padding: 0; border-radius: 50%; background: transparent; color: var(--muted);
                   display: grid; place-items: center; line-height: 1; }
+  #clear-search svg {display:block;width:16px;height:16px;}
   #clear-search[hidden] { display: none; }
   #clear-search:hover, #clear-search:active { background: rgba(20,24,43,.08); }
   #clear-search:focus-visible { outline: 2px solid var(--accent1); outline-offset: -2px; }
@@ -105,7 +106,10 @@
     1px 1px 0 #fff,0 1px 0 #fff,-1px 1px 0 #fff,-1px 0 0 #fff,0 0 3px #fff; }
   .station-title.strong { font-weight:600; }
   .station-info { font:12px/1.5 Arial,sans-serif; color:#17212b; padding:6px 9px; width:max-content; white-space:normal; max-width:min(280px,calc(100vw - 40px)); }
-  .pin-lbl {max-width:min(280px,calc(100vw - 40px));white-space:normal;}
+  .leaflet-tooltip.pin-lbl {width:max-content;max-width:min(260px,calc(100vw - 40px));white-space:normal;}
+  .pin-title {font-weight:650;line-height:1.35;}
+  .pin-code {font-size:11.5px;font-weight:400;color:var(--muted);margin:2px 0 4px;}
+  .pin-lbl .geography-note,.station-info .geography-note {font-size:11.5px;font-weight:400;line-height:1.4;margin-top:5px;}
   .station-title.water-caption {font:italic 400 12px/18px Arial,sans-serif;letter-spacing:.3px;color:#bfd9e7;
     text-shadow:none;}
   .station-title.place-caption {font:500 12px/20px Arial,sans-serif;letter-spacing:.7px;color:#34405c99;}
@@ -148,7 +152,7 @@
 <div id="panel" class="glass">
   <div id="bar"><div class="field"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14182b" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" placeholder="Станция / ЕСР" aria-label="Название станции или код ЕСР" autocomplete="off" enterkeyhint="search">
-    <button id="clear-search" type="button" aria-label="Очистить поиск" title="Очистить поиск" hidden>×</button></div>
+    <button id="clear-search" type="button" aria-label="Очистить поиск" title="Очистить поиск" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>
     <button id="go" disabled>Показать</button></div>
   <div id="chips"></div>
   <div id="list"><div class="hint">Загружаю справочник станций…</div></div>
@@ -317,7 +321,9 @@ const FullAtlasLayer=L.Layer.extend({
   move(){
     this.position(this.background,this.globalRendered);this.position(this.foreground,this.rendered);
     const now=performance.now(),center=this._map.project(this._map.getCenter(),this._map.getZoom());
-    if(this.motion&&this.motion.zoom===this._map.getZoom()&&now-this.motion.time<180){
+    const size=this._map.getSize();
+    if(this.motion&&this.motion.zoom===this._map.getZoom()&&now-this.motion.time<180&&
+       Math.abs(center.x-this.motion.x)<=size.x*.5&&Math.abs(center.y-this.motion.y)<=size.y*.5){
       const dt=Math.max(16,now-this.motion.time);this.velocity={x:(center.x-this.motion.x)/dt,y:(center.y-this.motion.y)/dt};
     }else this.velocity={x:0,y:0};
     this.motion={x:center.x,y:center.y,time:now,zoom:this._map.getZoom()};
@@ -328,8 +334,10 @@ const FullAtlasLayer=L.Layer.extend({
     const m=this._map,size=m.getSize(),center=m.project(m.getCenter(),m.getZoom());
     const width=Math.ceil(size.x*2.4),height=Math.ceil(size.y*2.8);
     const dpr=Math.min(window.devicePixelRatio||1,3,Math.sqrt(10000000/(width*height)));
-    const dx=Math.max(-size.x*.45,Math.min(size.x*.45,(this.velocity?.x||0)*180));
-    const dy=Math.max(-size.y*.65,Math.min(size.y*.65,(this.velocity?.y||0)*180));
+    // Keep a useful margin behind the drag as well as ahead of it. A large
+    // prediction could put a new frame outside its own coverage threshold.
+    const dx=Math.max(-size.x*.2,Math.min(size.x*.2,(this.velocity?.x||0)*100));
+    const dy=Math.max(-size.y*.3,Math.min(size.y*.3,(this.velocity?.y||0)*100));
     return {id:++this.sequence,zoom:m.getZoom(),x:Math.floor(center.x+dx-width/2),y:Math.floor(center.y+dy-height/2),width,height,dpr};
   },
   globalView(){
@@ -496,7 +504,11 @@ function describe(s) {
           s[3] == null ? "нет на карте" : s[8] === 2 ? "≈ место примерное" : ""].filter(Boolean).join(" · ");
 }
 function stationTitle(s){return s[0]+(s[11]?.geography?' ★':'');}
-function geographyText(s){return s[11]?.geography ? `★ Расположение: ${s[11].geography}. Страна дороги по справочнику: ${s[11].railwayCountry}.` : '';}
+function geographyText(s){
+  const country=s[11]?.geography;if(!country)return '';
+  const genitive={'Казахстан':'Казахстана','Россия':'России','Беларусь':'Беларуси','Кыргызстан':'Кыргызстана','Узбекистан':'Узбекистана','Туркменистан':'Туркменистана','Иран':'Ирана','Румыния':'Румынии','Молдова':'Молдовы','Украина':'Украины','Азербайджан':'Азербайджана','Армения':'Армении'};
+  return genitive[country] ? `На территории ${genitive[country]}` : `Территория: ${country}`;
+}
 function geographyHTML(s){return s[11]?.geography ? `<div class="geography-note">${esc(geographyText(s))}</div>` : '';}
 function renderList() {
   clearSearch.hidden = !q.value.length;
@@ -510,7 +522,8 @@ function renderList() {
     el.className = "it" + (picked.has(i) ? " on" : "");
     el.innerHTML = `<span class="ck"></span><div><div class="nm"></div><div class="sub"><span class="dot" style="background:${roadColor(s)}"></span><span></span></div></div>`;
     el.querySelector(".nm").textContent = stationTitle(s);
-    el.querySelector(".sub span:last-child").textContent = describe(s)+(geographyText(s)?' · '+geographyText(s):'');
+    el.querySelector(".sub span:last-child").textContent = describe(s);
+    el.querySelector(".nm").parentElement.insertAdjacentHTML('beforeend',geographyHTML(s));
     if (s[3] == null) { el.style.opacity = .5; el.querySelector(".ck").style.visibility = "hidden"; }
     else el.onclick = () => { toggle(i); el.classList.toggle("on", picked.has(i)); };
     list.appendChild(el);
@@ -555,7 +568,7 @@ go.onclick = () => {
   [...picked.values()].forEach((s, n) => {
     pts.push([s[3], s[4]]);
     L.marker([s[3], s[4]], { icon: pinIcon, zIndexOffset: 1000 })
-      .bindTooltip(`${picked.size > 1 ? `<span class="num">${n + 1}</span>` : ""}${esc(stationTitle(s))}${s[2] ? " · " + s[2] : ""}<div class="rd"><span class="dot" style="background:${roadColor(s)}"></span>${esc(road(s))}${s[8] === 2 ? " · ≈ примерно" : ""}</div>${s[1] ? `<div class="dv">${esc(divName(s))}</div>` : ""}${BORDER[s[2]] ? `<div class="dv bd">⛳ ${esc(borderText(s))}</div>` : ""}${geographyHTML(s)}`,
+      .bindTooltip(`<div class="pin-title">${picked.size > 1 ? `<span class="num">${n + 1}</span>` : ""}${esc(stationTitle(s))}</div>${s[2] ? `<div class="pin-code">ЕСР ${esc(s[2])}</div>` : ""}<div class="rd"><span class="dot" style="background:${roadColor(s)}"></span>${esc(road(s))}${s[8] === 2 ? " · ≈ примерно" : ""}</div>${s[1] ? `<div class="dv">${esc(divName(s))}</div>` : ""}${BORDER[s[2]] ? `<div class="dv bd">⛳ ${esc(borderText(s))}</div>` : ""}${geographyHTML(s)}`,
                    { permanent: false, direction: "top", className: "pin-lbl" })
       .addTo(pins);
   });
