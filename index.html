@@ -216,6 +216,7 @@ window.addEventListener('load',configureTelegram);
 document.querySelector('script[src*="telegram-web-app.js"]')?.addEventListener('load',configureTelegram);
 
 const map = L.map("map", { preferCanvas: true, zoomControl: false, attributionControl: false, minZoom: 3, maxZoom: 16,
+                           zoomSnap:0, zoomDelta:.25, wheelPxPerZoomLevel:120, wheelDebounceTime:40,
                            maxBounds: [[22, 8], [80, 180]], maxBoundsViscosity: 1,
                            worldCopyJump: false, inertiaMaxSpeed:1100, inertiaDeceleration:4200 }).setView([55, 60], 3);
 L.control.attribution({ prefix: false }).addAttribution("© OpenStreetMap, Natural Earth").addTo(map);
@@ -396,7 +397,7 @@ const FullAtlasLayer=L.Layer.extend({
       if(preview){drawAtlasFrame(this.background,{...preview});this.globalRendered=preview.view;this.position(this.background,preview.view)}
       this.worker=window.ATLAS_WORKER_SOURCE
         ?new Worker(URL.createObjectURL(new Blob([window.ATLAS_WORKER_SOURCE],{type:'application/javascript'})))
-        :new Worker('lib/atlas-worker-v14.js?v=15');
+        :new Worker('lib/atlas-worker-v14.js?v=17');
       this.worker.onerror=()=>mapBoot.fail('Не удалось подготовить карту. Попробуйте ещё раз.');
       this.worker.onmessage=event=>{
         const message=event.data;
