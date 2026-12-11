@@ -10,8 +10,8 @@
   :root { --glass: rgba(255,255,255,.58); --glass-strong: rgba(255,255,255,.74); --edge: rgba(255,255,255,.75);
           --ink: #14182b; --muted: #5d6478; --accent1: #4f6cf7; --accent2: #8a5cf6; --blur: blur(18px) saturate(170%); }
   html, body { margin: 0; height: 100%; font: 15px/1.35 -apple-system, "SF Pro Text", "Segoe UI", Roboto, Arial, sans-serif;
-               color: var(--ink); -webkit-font-smoothing: antialiased; }
-  #map { position: absolute; inset: 0; background: #5b76b7; }
+               color: var(--ink); -webkit-font-smoothing: antialiased; overflow:hidden; overscroll-behavior:none; }
+  #map { position: absolute; inset: 0; background: #5b76b7; touch-action:none; overscroll-behavior:none; }
   .glass { background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
            border: 1px solid var(--edge); box-shadow: 0 10px 30px rgba(31,38,80,.18), inset 0 1px 0 rgba(255,255,255,.6); }
   #panel { position: absolute; z-index: 1000; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; max-width: 540px; margin: 0 auto;
@@ -20,9 +20,14 @@
   #bar { display: flex; gap: 8px; padding: 10px; align-items: center; }
   .field { flex: 1; position: relative; min-width: 0; }
   .field svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); opacity: .55; }
-  #q { width: 100%; box-sizing: border-box; font-size: 16px; padding: 11px 44px 11px 38px; border-radius: 14px; outline: none;
+  #q { width: 100%; box-sizing: border-box; font-size: 16px; padding: 11px 12px 11px 38px; border-radius: 14px; outline: none;
        border: 1px solid rgba(255,255,255,.9); background: rgba(255,255,255,.7); color: var(--ink); transition: box-shadow .2s; }
   #q:focus { box-shadow: 0 0 0 3px rgba(79,108,247,.25); }
+  #q.has-text { padding-right:40px; }
+  #q::placeholder {font-size:14px;color:#72798b;opacity:1;}
+  .station-star {color:#b16b1e;font-weight:600;}
+  .geography-note {font-size:12px;color:#625341;margin-top:3px;}
+  @media(max-width:380px){#bar{gap:6px;padding:8px}#go{padding:11px 10px}#q{padding-left:32px}.field svg{left:9px}#q::placeholder{font-size:13px}}
   button { font: inherit; border: 0; cursor: pointer; }
   #clear-search { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px;
                   padding: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 24px;
@@ -99,7 +104,8 @@
     text-shadow:-1px -1px 0 #fff,0 -1px 0 #fff,1px -1px 0 #fff,1px 0 0 #fff,
     1px 1px 0 #fff,0 1px 0 #fff,-1px 1px 0 #fff,-1px 0 0 #fff,0 0 3px #fff; }
   .station-title.strong { font-weight:600; }
-  .station-info { font:12px/1.5 Arial,sans-serif; color:#17212b; padding:6px 9px; }
+  .station-info { font:12px/1.5 Arial,sans-serif; color:#17212b; padding:6px 9px; width:max-content; white-space:normal; max-width:min(280px,calc(100vw - 40px)); }
+  .pin-lbl {max-width:min(280px,calc(100vw - 40px));white-space:normal;}
   .station-title.water-caption {font:italic 400 12px/18px Arial,sans-serif;letter-spacing:.3px;color:#bfd9e7;
     text-shadow:none;}
   .station-title.place-caption {font:500 12px/20px Arial,sans-serif;letter-spacing:.7px;color:#34405c99;}
@@ -141,7 +147,7 @@
 <div id="load-status" role="status" style="display:none;position:absolute;bottom:30px;left:12px;z-index:999;background:#ffffffe8;padding:6px 10px;border-radius:8px;font-size:12px"></div>
 <div id="panel" class="glass">
   <div id="bar"><div class="field"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14182b" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-    <input id="q" placeholder="Станция или код ЕСР" autocomplete="off" enterkeyhint="search">
+    <input id="q" placeholder="Станция / ЕСР" aria-label="Название станции или код ЕСР" autocomplete="off" enterkeyhint="search">
     <button id="clear-search" type="button" aria-label="Очистить поиск" title="Очистить поиск" hidden>×</button></div>
     <button id="go" disabled>Показать</button></div>
   <div id="chips"></div>
@@ -192,14 +198,22 @@ window.mapBoot = (() => {
 <script src="lib/leaflet.js" onerror="mapBoot.fail('Не удалось загрузить интерфейс. Проверьте соединение.')"></script>
 <script src="lib/fflate-0.8.2.js" onerror="if(typeof DecompressionStream!=='function')mapBoot.fail('Не удалось загрузить интерфейс. Попробуйте ещё раз.')"></script>
 <script>
-window.addEventListener("load", () => {
+function configureTelegram() {
   const tg = window.Telegram && Telegram.WebApp;
-  if (tg) { tg.ready(); tg.expand(); }
-});
+  if (!tg || window.telegramConfigured) return;
+  window.telegramConfigured=true;
+  tg.ready(); tg.expand();
+  if (typeof tg.disableVerticalSwipes==='function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('7.7'))) tg.disableVerticalSwipes();
+  if (typeof tg.onEvent==='function') tg.onEvent('viewportChanged', event=>{
+    if(event?.isStateStable && typeof map!=='undefined') map.invalidateSize({pan:false});
+  });
+}
+window.addEventListener('load',configureTelegram);
+document.querySelector('script[src*="telegram-web-app.js"]')?.addEventListener('load',configureTelegram);
 
 const map = L.map("map", { preferCanvas: true, zoomControl: false, attributionControl: false, minZoom: 3, maxZoom: 16,
                            maxBounds: [[22, 8], [80, 180]], maxBoundsViscosity: 1,
-                           worldCopyJump: false }).setView([55, 60], 3);
+                           worldCopyJump: false, inertiaMaxSpeed:1100, inertiaDeceleration:4200 }).setView([55, 60], 3);
 L.control.attribution({ prefix: false }).addAttribution("© OpenStreetMap, Natural Earth").addTo(map);
 L.control.zoom({ position: "bottomright" }).addTo(map);
 map.createPane("stpane").style.zIndex = 450;     // точки станций поверх линий
@@ -251,7 +265,7 @@ async function decodeJSON(data) {
   }
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
 }
-const get = (f,options={}) => dp().then(p=>fetch(p+f+'?v=atlas14',{signal:options.signal,cache:'force-cache'})).then(r=>{
+const get = (f,options={}) => dp().then(p=>fetch(p+f+'?v=atlas15',{signal:options.signal,cache:'force-cache'})).then(r=>{
   if(!r.ok)throw new Error(f+' HTTP '+r.status);
   return r.arrayBuffer();
 }).then(async buf=>{
@@ -287,7 +301,7 @@ const FullAtlasLayer=L.Layer.extend({
   onAdd(m){
     this.background=L.DomUtil.create('canvas','leaflet-atlas-canvas leaflet-zoom-animated');this.foreground=L.DomUtil.create('canvas','leaflet-atlas-canvas leaflet-zoom-animated');
     this.getPane('land').append(this.background,this.foreground);
-    this.sequence=0;this.ready=false;this.rendered=null;this.globalRendered=null;this.pending=false;this.scheduled=0;
+    this.sequence=0;this.ready=false;this.rendered=null;this.globalRendered=null;this.pending=false;this.scheduled=0;this.motion=null;
   },
   onRemove(){this.worker?.terminate();this.background.remove();this.foreground.remove()},
   getEvents(){return {move:this.move,zoom:this.move,zoomend:this.move,moveend:this.move,resize:this.move,viewreset:this.move,zoomanim:this.animateZoom}},
@@ -302,14 +316,21 @@ const FullAtlasLayer=L.Layer.extend({
   animateZoom(event){this.animationTarget=event;this.position(this.background,this.globalRendered);this.position(this.foreground,this.rendered)},
   move(){
     this.position(this.background,this.globalRendered);this.position(this.foreground,this.rendered);
+    const now=performance.now(),center=this._map.project(this._map.getCenter(),this._map.getZoom());
+    if(this.motion&&this.motion.zoom===this._map.getZoom()&&now-this.motion.time<180){
+      const dt=Math.max(16,now-this.motion.time);this.velocity={x:(center.x-this.motion.x)/dt,y:(center.y-this.motion.y)/dt};
+    }else this.velocity={x:0,y:0};
+    this.motion={x:center.x,y:center.y,time:now,zoom:this._map.getZoom()};
     if(!this.ready||this.scheduled)return;
     this.scheduled=requestAnimationFrame(()=>{this.scheduled=0;this.requestView()});
   },
   currentView(){
     const m=this._map,size=m.getSize(),center=m.project(m.getCenter(),m.getZoom());
-    const width=Math.ceil(size.x*2),height=Math.ceil(size.y*2);
-    const dpr=Math.min(window.devicePixelRatio||1,2,Math.sqrt(12000000/(width*height)));
-    return {id:++this.sequence,zoom:m.getZoom(),x:Math.floor(center.x-width/2),y:Math.floor(center.y-height/2),width,height,dpr};
+    const width=Math.ceil(size.x*2.4),height=Math.ceil(size.y*2.8);
+    const dpr=Math.min(window.devicePixelRatio||1,3,Math.sqrt(10000000/(width*height)));
+    const dx=Math.max(-size.x*.45,Math.min(size.x*.45,(this.velocity?.x||0)*180));
+    const dy=Math.max(-size.y*.65,Math.min(size.y*.65,(this.velocity?.y||0)*180));
+    return {id:++this.sequence,zoom:m.getZoom(),x:Math.floor(center.x+dx-width/2),y:Math.floor(center.y+dy-height/2),width,height,dpr};
   },
   globalView(){
     const northWest=this._map.project([80,8],4),southEast=this._map.project([22,180],4);
@@ -318,7 +339,7 @@ const FullAtlasLayer=L.Layer.extend({
   covers(frame){
     if(!frame||frame.zoom!==this._map.getZoom())return false;
     const c=this._map.project(this._map.getCenter(),frame.zoom),s=this._map.getSize();
-    return c.x-s.x*.65>=frame.x&&c.y-s.y*.65>=frame.y&&c.x+s.x*.65<=frame.x+frame.width&&c.y+s.y*.65<=frame.y+frame.height;
+    return c.x-s.x*.85>=frame.x&&c.y-s.y*.85>=frame.y&&c.x+s.x*.85<=frame.x+frame.width&&c.y+s.y*.85<=frame.y+frame.height;
   },
   requestView(){
     if(this.globalRendered?.styleZoom===this._map.getZoom()){this.foreground.style.visibility='hidden';return}
@@ -367,7 +388,7 @@ const FullAtlasLayer=L.Layer.extend({
       if(preview){drawAtlasFrame(this.background,{...preview});this.globalRendered=preview.view;this.position(this.background,preview.view)}
       this.worker=window.ATLAS_WORKER_SOURCE
         ?new Worker(URL.createObjectURL(new Blob([window.ATLAS_WORKER_SOURCE],{type:'application/javascript'})))
-        :new Worker('lib/atlas-worker-v14.js?v=14');
+        :new Worker('lib/atlas-worker-v14.js?v=15');
       this.worker.onerror=()=>mapBoot.fail('Не удалось подготовить карту. Попробуйте ещё раз.');
       this.worker.onmessage=event=>{
         const message=event.data;
@@ -378,6 +399,9 @@ const FullAtlasLayer=L.Layer.extend({
           mapBoot.mark('countries');mapBoot.mark('water');zoomed();
           if(this.globalRendered?.styleZoom===this._map.getZoom()){this.pending=false;this.ready=true;mapBoot.mark('rails');mapMetrics.vectorFrames=(mapMetrics.vectorFrames||0)+1}
         }else if(message.type==='frame'){
+          if(!message.global && message.view.zoom!==this._map.getZoom()){
+            message.bitmap?.close?.();this.pending=false;this.requestView();return;
+          }
           const target=message.global?this.background:this.foreground;
           drawAtlasFrame(target,message);
           if(message.global){
@@ -423,7 +447,7 @@ function borderText(s) {
   return "погранпереход → " + b.map(([c, n, cn]) => (n || "ст. " + c) + (cn ? " (" + cn + ")" : "")).join(", ");
 }
 get("stations.json").then(d => {
-  ST = d.map(s => [...s.slice(0, 9), norm(s[0]), s[9] || 0]);   // [9] норм. имя, [10] важность 0–3      // [название, отделение, ЕСР, lat, lon, дорога, параграфы, эксп., точность (0 код, 1 название, 2 примерно), норм.]
+  ST = d.map(s => [...s.slice(0, 9), norm(s[0]), s[9] || 0, s[10] || null]);   // [9] норм. имя, [10] важность 0–3      // [название, отделение, ЕСР, lat, lon, дорога, параграфы, эксп., точность (0 код, 1 название, 2 примерно), норм.]
   document.getElementById("list").innerHTML = "";
   loadError("");mapBoot.mark("stations");zoomed();
 }).catch(() => mapBoot.fail("Не загрузились станции. Проверьте соединение и повторите."));
@@ -471,8 +495,12 @@ function describe(s) {
   return [s[2] ? "ЕСР " + s[2] : "",  road(s), s[1] ? divName(s) : "", s[6] ? "§ " + s[6] : "", borderText(s), s[7] === 2 ? "без грузовых операций" : "",
           s[3] == null ? "нет на карте" : s[8] === 2 ? "≈ место примерное" : ""].filter(Boolean).join(" · ");
 }
+function stationTitle(s){return s[0]+(s[11]?.geography?' ★':'');}
+function geographyText(s){return s[11]?.geography ? `★ Расположение: ${s[11].geography}. Страна дороги по справочнику: ${s[11].railwayCountry}.` : '';}
+function geographyHTML(s){return s[11]?.geography ? `<div class="geography-note">${esc(geographyText(s))}</div>` : '';}
 function renderList() {
   clearSearch.hidden = !q.value.length;
+  q.classList.toggle('has-text',!!q.value.length);
   if (!ST.length) return;
   const res = search(q.value);
   if (!q.value.trim()) { list.innerHTML = ""; return; }
@@ -481,8 +509,8 @@ function renderList() {
     const s = ST[i], el = document.createElement("div");
     el.className = "it" + (picked.has(i) ? " on" : "");
     el.innerHTML = `<span class="ck"></span><div><div class="nm"></div><div class="sub"><span class="dot" style="background:${roadColor(s)}"></span><span></span></div></div>`;
-    el.querySelector(".nm").textContent = s[0];
-    el.querySelector(".sub span:last-child").textContent = describe(s);
+    el.querySelector(".nm").textContent = stationTitle(s);
+    el.querySelector(".sub span:last-child").textContent = describe(s)+(geographyText(s)?' · '+geographyText(s):'');
     if (s[3] == null) { el.style.opacity = .5; el.querySelector(".ck").style.visibility = "hidden"; }
     else el.onclick = () => { toggle(i); el.classList.toggle("on", picked.has(i)); };
     list.appendChild(el);
@@ -497,7 +525,7 @@ function renderChips() {
   picked.forEach((s, i) => {
     const c = document.createElement("span");
     c.className = "chip";
-    c.textContent = s[0] + " " + s[2];
+    c.textContent = stationTitle(s) + " " + s[2];
     const x = document.createElement("b");
     x.textContent = "×";
     x.onclick = () => { picked.delete(i); renderChips(); renderList(); };
@@ -508,7 +536,7 @@ function renderChips() {
   go.textContent = picked.size ? `Показать (${picked.size})` : "Показать";
 }
 let timer;
-q.addEventListener("input", () => { clearSearch.hidden = !q.value.length; clearTimeout(timer); timer = setTimeout(renderList, 150); });
+q.addEventListener("input", () => { clearSearch.hidden = !q.value.length; q.classList.toggle('has-text',!!q.value.length); clearTimeout(timer); timer = setTimeout(renderList, 150); });
 clearSearch.addEventListener("mousedown", e => e.preventDefault());
 clearSearch.addEventListener("click", () => {
   clearTimeout(timer);
@@ -527,7 +555,7 @@ go.onclick = () => {
   [...picked.values()].forEach((s, n) => {
     pts.push([s[3], s[4]]);
     L.marker([s[3], s[4]], { icon: pinIcon, zIndexOffset: 1000 })
-      .bindTooltip(`${picked.size > 1 ? `<span class="num">${n + 1}</span>` : ""}${esc(s[0])}${s[2] ? " · " + s[2] : ""}<div class="rd"><span class="dot" style="background:${roadColor(s)}"></span>${esc(road(s))}${s[8] === 2 ? " · ≈ примерно" : ""}</div>${s[1] ? `<div class="dv">${esc(divName(s))}</div>` : ""}${BORDER[s[2]] ? `<div class="dv bd">⛳ ${esc(borderText(s))}</div>` : ""}`,
+      .bindTooltip(`${picked.size > 1 ? `<span class="num">${n + 1}</span>` : ""}${esc(stationTitle(s))}${s[2] ? " · " + s[2] : ""}<div class="rd"><span class="dot" style="background:${roadColor(s)}"></span>${esc(road(s))}${s[8] === 2 ? " · ≈ примерно" : ""}</div>${s[1] ? `<div class="dv">${esc(divName(s))}</div>` : ""}${BORDER[s[2]] ? `<div class="dv bd">⛳ ${esc(borderText(s))}</div>` : ""}${geographyHTML(s)}`,
                    { permanent: false, direction: "top", className: "pin-lbl" })
       .addTo(pins);
   });
@@ -695,12 +723,12 @@ function renderStations() {
       ? L.marker(latlng,{pane:"stpane",icon:stationSymbol(border ? "border" : "passenger",symbolSize)})
       : L.circleMarker(latlng,{pane:"stpane",radius,color:roadColor(station),
           weight:1.5,fillColor:"#fff",fillOpacity:1});
-    marker.bindTooltip(esc(station[0]) + (station[2] ? " · " + esc(station[2]) : "") +
-        (station[5] ? "<br>" + esc(road(station)) : ""), {direction:"top",className:"station-info"});
+    marker.bindTooltip(esc(stationTitle(station)) + (station[2] ? " · " + esc(station[2]) : "") +
+        (station[5] ? "<br>" + esc(road(station)) : "")+geographyHTML(station), {direction:"top",className:"station-info"});
     marker.addTo(stLayer);
-    const labelZoom = minor ? 12 : hub || border ? 6 : station[10] === 2 ? 8 : 9;
+    const labelZoom = minor ? DETAIL_STATION_ZOOM : hub || border ? 6 : station[10] === 2 ? 8 : 9;
     if (z >= labelZoom || selected.has(station)) {
-      const title = station[0] + (z>=12 && station[2] ? " " + station[2] : "");
+      const title = stationTitle(station) + (z>=12 && station[2] ? " " + station[2] : "");
       placeLabel(latlng,title,selected.has(station) || hub);
     }
   }
