@@ -219,7 +219,7 @@ document.querySelector('script[src*="telegram-web-app.js"]')?.addEventListener('
 const map = L.map("map", { preferCanvas: true, zoomControl: false, attributionControl: false, minZoom: 3, maxZoom: 16,
                            zoomSnap:0, zoomDelta:.25, wheelPxPerZoomLevel:120, wheelDebounceTime:40,
                            maxBounds: [[22, 8], [80, 180]], maxBoundsViscosity: 1,
-                           worldCopyJump: false, inertiaMaxSpeed:1100, inertiaDeceleration:4200 }).setView([55, 60], 3);
+                           worldCopyJump: false, inertiaMaxSpeed:1100, inertiaDeceleration:4200 }).setView([48.5, 67], 6);   // при открытии — Казахстан, масштаб 6
 L.control.attribution({ prefix: false }).addAttribution("© OpenStreetMap, Natural Earth").addTo(map);
 L.control.zoom({ position: "bottomright" }).addTo(map);
 map.createPane("stpane").style.zIndex = 450;     // точки станций поверх линий
@@ -318,8 +318,10 @@ const FullAtlasLayer=L.Layer.extend({
     if(!frame)return;
     const target=this._map._animatingZoom?this.animationTarget:null;
     const zoom=target?target.zoom:this._map.getZoom(),scale=this._map.getZoomScale(zoom,frame.zoom);
-    const northWest=this._map.unproject([frame.x,frame.y],frame.zoom);
-    const point=target?this._map.project(northWest,zoom).subtract(this._map._getNewPixelOrigin(target.center,zoom)):this._map.latLngToLayerPoint(northWest);
+    // В пикселях мира, без перевода через широту: край кадра бывает севернее 85°, и обратный перевод
+    // обрезал его — суша съезжала относительно меток.
+    const corner=L.point(frame.x,frame.y).multiplyBy(scale);
+    const point=corner.subtract(target?this._map._getNewPixelOrigin(target.center,zoom):this._map.getPixelOrigin());
     L.DomUtil.setTransform(canvas,point,scale);
   },
   isZooming(){return this._map._animatingZoom||this._map.touchZoom?._zooming},
@@ -436,7 +438,7 @@ const FullAtlasLayer=L.Layer.extend({
       if(preview){drawAtlasFrame(this.background,{...preview});this.globalRendered=preview.view;this.position(this.background,preview.view)}
       this.worker=window.ATLAS_WORKER_SOURCE
         ?new Worker(URL.createObjectURL(new Blob([window.ATLAS_WORKER_SOURCE],{type:'application/javascript'})))
-        :new Worker('lib/atlas-worker-v18.js?v=18');
+        :new Worker('lib/atlas-worker-v18.js?v=19');
       this.worker.onerror=()=>mapBoot.fail('Не удалось подготовить карту. Попробуйте ещё раз.');
       this.worker.onmessage=event=>{
         const message=event.data;
@@ -465,6 +467,9 @@ const FullAtlasLayer=L.Layer.extend({
           this.requestView();
         }else if(message.type==='error'){
           mapMetrics.workerError=message.message;
+          if(this.ready&&message.frame){              // не нарисовался один кадр — просто просим следующий
+            this.pending=false;setTimeout(()=>this.requestView(),300);return;
+          }
           if(mapMetrics.geometryFromCache&&!this.retriedCache){
             this.retriedCache=true;mapMetrics.recoveredCache=true;this.worker.terminate();
             caches.open('etran-atlas-v14').then(c=>c.delete(mapMetrics.geometryUrl)).then(()=>this.start()).catch(()=>mapBoot.fail('Не удалось обновить сохранённую карту. Повторите попытку.'));
@@ -713,10 +718,13 @@ function renderStations() {
   cityLayer.remove();
   stLayer.clearLayers();
   if (!ST.length) return;
-  const minRank = z >= 11 ? 0 : z >= 8 ? 1 : z >= 7 ? 2 : 3;
+  // Больше основных станций на мелком масштабе: узлы — с 4-го, крупные — с 5,5, средние — с 7-го.
+  // Подписи, которые наезжают друг на друга, всё равно отбрасываются, поэтому каши не будет.
+  const minRank = z >= 11 ? 0 : z >= 7 ? 1 : z >= 5.5 ? 2 : 3;
   const bounds = map.getBounds().pad(.5);
   const selected = new Set(picked.values());
-  const visible = (z < 5 ? [] : ST.filter(s => s[3] != null && (z>=DETAIL_STATION_ZOOM || stationKind(s)==="freight") &&
+  const visible = (z < 4 ? [] : ST.filter(s => s[3] != null && (z>=DETAIL_STATION_ZOOM || stationKind(s)==="freight") &&
+                      (z >= 8 || selected.has(s) || !/\(эксп/i.test(s[0])) &&
                       (s[10] >= minRank || selected.has(s)) &&
                       bounds.contains([s[3], s[4]]))
                     .sort((a,b) => Number(selected.has(b)) - Number(selected.has(a)) || b[10] - a[10])
@@ -770,6 +778,17 @@ function renderStations() {
       return;
     }
   }
+  const labelZoomOf = station => station[10] === 0 ? DETAIL_STATION_ZOOM : station[10] === 3 ? 4
+                     : stationKind(station) === "border" ? 6 : station[10] === 2 ? 6.5 : 8.5;
+  const titleOf = station => stationTitle(station) + (z>=12 && station[2] ? " " + station[2] : "");
+  // Сначала подписи узлов и выбранных станций, потом точки занимают место, и только затем подписи
+  // остальных: так подпись мелкой станции не ляжет на чужую точку, а крупные подписи не теряются.
+  const early = new Set(visible.filter(s => selected.has(s) || (s[10] === 3 && z >= 4)));
+  const takeDot = station => { const pt = map.latLngToContainerPoint([station[3],station[4]]);
+                               occupied.add([pt.x-4,pt.y-4,pt.x+4,pt.y+4]); };
+  early.forEach(takeDot);
+  for (const station of early) placeLabel([station[3],station[4]], titleOf(station), true);
+  for (const station of visible) if (!early.has(station)) takeDot(station);
   for (const station of visible) {
     const minor = station[10] === 0;
     const hub = station[10] === 3;
@@ -787,11 +806,7 @@ function renderStations() {
     marker.bindTooltip(esc(stationTitle(station)) + (station[2] ? " · " + esc(station[2]) : "") +
         (station[5] ? "<br>" + esc(road(station)) : "")+geographyHTML(station), {direction:"top",className:"station-info"});
     marker.addTo(stLayer);
-    const labelZoom = minor ? DETAIL_STATION_ZOOM : hub || border ? 6 : station[10] === 2 ? 8 : 9;
-    if (z >= labelZoom || selected.has(station)) {
-      const title = stationTitle(station) + (z>=12 && station[2] ? " " + station[2] : "");
-      placeLabel(latlng,title,selected.has(station) || hub);
-    }
+    if (!early.has(station) && z >= labelZoomOf(station)) placeLabel(latlng, titleOf(station), hub);
   }
   for (const label of geographicLabels) {
     if (label.kind!=="water" || !label.waterBounds || !bounds.contains(label.position)) continue;
